@@ -1,0 +1,4 @@
+requests
+openai
+# boto3 不需要写 (AWS Lambda 环境自带)
+# json, os, time 不需要写 (Python 标准库)

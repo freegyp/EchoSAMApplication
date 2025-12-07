@@ -1,0 +1,69 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Echo Contacts Module
+
+Parameters:
+  HttpApiId:
+    Type: String
+  WsApiId:
+    Type: String
+  NodeServiceUrl:
+    Type: String
+
+Resources:
+  ContactHandler:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/
+      Handler: handlers.contact_api.handle_request
+      Runtime: python3.11
+      Environment:
+        Variables:
+          NODE_SERVICE_URL: !Ref NodeServiceUrl
+      Policies:
+        - Statement:
+            Effect: Allow
+            Action: execute-api:ManageConnections
+            Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApiId}/*"
+      
+        # ... 其他路由
+  
+  ContactIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApiId
+      IntegrationType: AWS_PROXY
+      # 构造 Lambda 的调用 ARN
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${ContactHandler.Arn}/invocations"
+      PayloadFormatVersion: "2.0" # HTTP API 推荐使用 2.0 版本
+
+  RouteProposeContact:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "POST /contacts/propose"
+      Target: !Join [ "/", [ "integrations", !Ref ContactIntegration ] ]
+
+  RouteAcceptContact:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "POST /contacts/accept"
+      Target: !Join [ "/", [ "integrations", !Ref ContactIntegration ] ]
+
+  RouteListContacts:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "GET /contacts"
+      Target: !Join [ "/", [ "integrations", !Ref ContactIntegration ] ]
+          
+  ContactHandlerFunctionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ContactHandler
+      Principal: apigateway.amazonaws.com
+      # 限制只有这个 API Gateway 可以调用
+      # 最后的 /* 表示允许该 API 下的所有路由调用
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApiId}/*"

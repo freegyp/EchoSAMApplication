@@ -5,37 +5,189 @@ Description: >
 
   Sample SAM Template for Echo-Brain-SAM
 
+Parameters:
+  StageName:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - prod
+    Description: "The deployment stage (dev or prod)"
+  NodeServiceUrl:
+    Type: String
+    Default: ""
+    Description: "The internal Node.js service URL for data access"
+  OpenAiKey:
+    Type: String
+    Description: "OpenAI API Key"
+    Default: "sk-proj-ndRsj6EWLGnp"
+
 # More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
 Globals:
   Function:
     Timeout: 3
 
 Resources:
-  HelloWorldFunction:
-    Type: AWS::Serverless::Function # More info about Function Resource: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#awsserverlessfunction
+
+  EchoUserPool:
+    Type: AWS::Cognito::UserPool
     Properties:
-      CodeUri: hello_world/
-      Handler: app.lambda_handler
-      Runtime: python3.14
-      Architectures:
-        - x86_64
-      Events:
-        HelloWorld:
-          Type: Api # More info about API Event Source: https://github.com/awslabs/serverless-application-model/blob/master/versions/2016-10-31.md#api
-          Properties:
-            Path: /hello
-            Method: get
+      UserPoolName: !Sub "EchoUsers-${StageName}" # 自动区分 Dev/Prod
+      UsernameAttributes: [email] # 用邮箱登录
+      AutoVerifiedAttributes: [email] # 自动发验证码验证邮箱
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireLowercase: true
+          RequireNumbers: true
+          RequireSymbols: false
+          RequireUppercase: true
+
+  EchoUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      ClientName: EchoMobileApp
+      UserPoolId: !Ref EchoUserPool
+      GenerateSecret: false # 移动端通常不需要 Secret
+      ExplicitAuthFlows:
+        - ALLOW_USER_SRP_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+
+  # ==========================================
+  # 3. Identity Pool (身份池)
+  # ==========================================
+  EchoIdentityPool:
+    Type: AWS::Cognito::IdentityPool
+    Properties:
+      IdentityPoolName: !Sub "EchoIdentity-${StageName}"
+      AllowUnauthenticatedIdentities: false # 是否允许游客模式
+      # 🔥 关键：连接 User Pool
+      CognitoIdentityProviders:
+        - ClientId: !Ref EchoUserPoolClient
+          ProviderName: !GetAtt EchoUserPool.ProviderName
+
+  # ==========================================
+  # 4. IAM Roles (Identity Pool 必须配角色)
+  # ==========================================
+  # 登录用户的权限 (比如允许上传 S3)
+  AuthenticatedRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: cognito-identity.amazonaws.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                "cognito-identity.amazonaws.com:aud": !Ref EchoIdentityPool
+              "ForAnyValue:StringLike":
+                "cognito-identity.amazonaws.com:amr": authenticated
+      Policies:
+        - PolicyName: EchoAppUserPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              # 举例：允许调用 API Gateway
+              - Effect: Allow
+                Action: execute-api:Invoke
+                Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${EchoHttpApi}/*"
+
+  # 把角色绑给 Identity Pool
+  IdentityPoolRoleAttachment:
+    Type: AWS::Cognito::IdentityPoolRoleAttachment
+    Properties:
+      IdentityPoolId: !Ref EchoIdentityPool
+      Roles:
+        authenticated: !GetAtt AuthenticatedRole.Arn
+
+
+  EchoHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: !Ref StageName
+      CorsConfiguration:
+        AllowMethods: ["GET", "POST"]
+        AllowOrigins: ["*"]
+        AllowHeaders: ["authorization", "content-type"] # 允许传 Token
+      # 🔥 关键：定义鉴权机制
+      Auth:
+        DefaultAuthorizer: CognitoAuthorizer
+        Authorizers:
+          CognitoAuthorizer:
+            JwtConfiguration:
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${EchoUserPool}"
+              audience:
+                - !Ref EchoUserPoolClient
+            IdentitySource: "$request.header.Authorization"
+
+
+  EchoWsApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: EchoSignalWS
+      ProtocolType: WEBSOCKET
+      RouteSelectionExpression: "$request.body.action"
+
+
+  ConnectionsTable:
+    Type: AWS::Serverless::SimpleTable
+
+
+  ChatModule:
+    Type: AWS::Serverless::Application
+    Properties:
+      Location: modules/chat.yaml
+      Parameters:
+        HttpApiId: !Ref EchoHttpApi
+        WsApiId: !Ref EchoWsApi
+        # ChatQueueName: !GetAtt ChatQueue.QueueName
+        # ChatQueueArn: !GetAtt ChatQueue.Arn
+        NodeServiceUrl: !Ref NodeServiceUrl
+        OpenAiKey: !Ref OpenAiKey
+
+  ContactsModule:
+    Type: AWS::Serverless::Application
+    Properties:
+      Location: modules/contacts.yaml
+      Parameters:
+        HttpApiId: !Ref EchoHttpApi
+        WsApiId: !Ref EchoWsApi
+        NodeServiceUrl: !Ref NodeServiceUrl
+
+  UserModule:
+    Type: AWS::Serverless::Application
+    Properties:
+      Location: modules/user.yaml
+      Parameters:
+        HttpApiId: !Ref EchoHttpApi
+        NodeServiceUrl: !Ref NodeServiceUrl
+        # 不需要传 WsApiId
+
+  
 
 Outputs:
-  # ServerlessRestApi is an implicit API created out of Events key under Serverless::Function
-  # Find out more about other implicit resources you can reference within SAM
-  # https://github.com/awslabs/serverless-application-model/blob/master/docs/internals/generated_resources.rst#api
-  HelloWorldApi:
-    Description: "API Gateway endpoint URL for Prod stage for Hello World function"
-    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/Prod/hello/"
-  HelloWorldFunction:
-    Description: "Hello World Lambda Function ARN"
-    Value: !GetAtt HelloWorldFunction.Arn
-  HelloWorldFunctionIamRole:
-    Description: "Implicit IAM Role created for Hello World function"
-    Value: !GetAtt HelloWorldFunctionRole.Arn
+
+  # 1. HTTP API URL (用于发消息、拉历史)
+  EchoHttpApiUrl:
+    Description: "API Gateway endpoint URL for Prod stage for HTTP API"
+    Value: !Sub "https://${EchoHttpApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}/"
+  
+  # 2. WebSocket API URL (用于监听信号)
+  EchoWsApiUrl:
+    Description: "API Gateway endpoint URL for Prod stage for WebSocket API"
+    Value: !Sub "wss://${EchoWsApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
+
+  CognitoUserPoolId:
+    Description: "User Pool ID"
+    Value: !Ref EchoUserPool
+  
+  CognitoClientId:
+    Description: "App Client ID"
+    Value: !Ref EchoUserPoolClient
+
+  CognitoIdentityPoolId:
+    Description: "Identity Pool ID"
+    Value: !Ref EchoIdentityPool

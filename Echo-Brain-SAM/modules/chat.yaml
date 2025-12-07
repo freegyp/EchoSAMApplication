@@ -1,0 +1,140 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Echo Chat Module
+
+# 1. 定义需要从主模板接收的参数
+Parameters:
+  HttpApiId:
+    Type: String
+  WsApiId:
+    Type: String
+  # ChatQueueName:
+  #   Type: String
+  # ChatQueueArn:
+  #   Type: String
+  NodeServiceUrl:
+    Type: String
+  OpenAiKey:
+    Type: String
+
+Resources:
+
+  ChatQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "EchoChatQueue-${AWS::StackName}" # 自动带上 Stack 名字防冲突
+      VisibilityTimeout: 310 # 配合 Lambda Timeout
+
+  # =========================================================
+  # 1. Lambda 函数定义 (去掉了 Events)
+  # =========================================================
+  SendMessageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/
+      Handler: handlers.chat_api.handle_request
+      Runtime: python3.11
+      Environment:
+        Variables:
+          NODE_SERVICE_URL: !Ref NodeServiceUrl
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !Select [5, !Split [':', !GetAtt ChatQueue.Arn]]
+        - Statement:
+            Effect: Allow
+            Action: execute-api:ManageConnections
+            Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApiId}/*"
+      # 🔥 注意：这里删除了 Events 部分，因为我们下面手动写
+
+  # =========================================================
+  # 2. API 集成 (Integration) - 连接 API 和 Lambda 的桥梁
+  # =========================================================
+  ChatIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApiId
+      IntegrationType: AWS_PROXY
+      # 构造 Lambda 的调用 ARN
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${SendMessageFunction.Arn}/invocations"
+      PayloadFormatVersion: "2.0" # HTTP API 推荐使用 2.0 版本
+
+  # =========================================================
+  # 3. 路由定义 (Routes) - 定义 URL 路径
+  # =========================================================
+  
+  # 路由 A: 发送消息
+  RoutePostChat:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "POST /chat/send"
+      # 格式必须是: integrations/{IntegrationId}
+      Target: !Join
+        - /
+        - - integrations
+          - !Ref ChatIntegration
+
+  # 路由 B:以此 Lambda 处理获取历史
+  RouteGetHistory:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "GET /chat/history"
+      Target: !Join
+        - /
+        - - integrations
+          - !Ref ChatIntegration
+
+  # =========================================================
+  # 4. 调用权限 (Permission) - 允许 API Gateway 唤醒 Lambda
+  # =========================================================
+  ChatFunctionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref SendMessageFunction
+      Principal: apigateway.amazonaws.com
+      # 限制只有这个 API Gateway 可以调用
+      # 最后的 /* 表示允许该 API 下的所有路由调用
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApiId}/*"
+
+  ForecastWorker:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/
+      Handler: ai-brain.app.lambda_handler
+      Runtime: python3.11
+      Timeout: 300
+      MemorySize: 512
+      Environment:
+        Variables:
+          # 需要访问数据库来读取 User Profile 和 Future Events
+          # MONGO_URI: !Ref MongoUri
+          # 需要调用 LLM (Shadow/Coach)
+          OPENAI_API_KEY: !Ref OpenAiKey
+          # 生成完后，需要发信号通知用户
+          NODE_SERVICE_URL: !Ref NodeServiceUrl
+      Policies:
+        # 允许从队列读取任务
+        # - SQSPollerPolicy:
+        #     QueueName: !Ref ChatQueueName
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - sqs:ReceiveMessage
+                - sqs:DeleteMessage
+                - sqs:GetQueueAttributes
+              Resource: !GetAtt ChatQueue.Arn
+        # 允许发送 WebSocket 信号 ("您的命运报告已生成")
+        - Statement:
+            Effect: Allow
+            Action: execute-api:ManageConnections
+            Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApiId}/*"
+      Events:
+        # 绑定 SQS 触发器
+        SqsTrigger:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ChatQueue.Arn
+            BatchSize: 1 # 每次只处理一个，保证生成质量

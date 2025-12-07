@@ -1,0 +1,71 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Echo User Management Module
+
+Parameters:
+  HttpApiId:
+    Type: String
+    Description: The ID of the shared HTTP API Gateway
+  NodeServiceUrl:
+    Type: String
+    Description: The internal Node.js service URL for data access
+
+Resources:
+  UserHandler:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/
+      Handler: handlers.user_api.handle_request
+      Runtime: python3.11
+      Environment:
+        Variables:
+          NODE_SERVICE_URL: !Ref NodeServiceUrl
+
+  UserIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref HttpApiId
+      IntegrationType: AWS_PROXY
+      # 构造 Lambda 的调用 ARN
+      IntegrationUri: !Sub "arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${UserHandler.Arn}/invocations"
+      PayloadFormatVersion: "2.0" # HTTP API 推荐使用 2.0 版本
+
+  RouteInitUser:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "POST /user/init"
+      Target: !Join
+        - /
+        - - integrations
+          - !Ref UserIntegration
+
+  RouteGetProfile:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "GET /user/profile"
+      Target: !Join
+        - /
+        - - integrations
+          - !Ref UserIntegration
+
+  RouteUpdateProfile:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref HttpApiId
+      RouteKey: "POST /user/profile"
+      Target: !Join
+        - /
+        - - integrations
+          - !Ref UserIntegration
+
+  UserHandlerFunctionPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref UserHandler
+      Principal: apigateway.amazonaws.com
+      # 限制只有这个 API Gateway 可以调用
+      # 最后的 /* 表示允许该 API 下的所有路由调用
+      SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApiId}/*"

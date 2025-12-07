@@ -13,7 +13,7 @@ parallel = true
 lint = true
 
 [default.deploy.parameters]
-capabilities = "CAPABILITY_IAM"
+capabilities = "CAPABILITY_IAM CAPABILITY_AUTO_EXPAND"
 confirm_changeset = true
 resolve_s3 = true
 
@@ -28,3 +28,17 @@ warm_containers = "EAGER"
 
 [default.local_start_lambda.parameters]
 warm_containers = "EAGER"
+
+# === 🟢 开发环境配置 (Dev) ===
+[dev]
+[dev.deploy]
+[dev.deploy.parameters]
+stack_name = "echo-backend-dev"  # 堆栈名叫 dev
+parameter_overrides = "StageName=\"dev\" NodeServiceUrl=\"https://dev-api.internal.echo.com\""
+
+# === 🔴 生产环境配置 (Prod) ===
+[prod]
+[prod.deploy]
+[prod.deploy.parameters]
+stack_name = "echo-backend-prod" # 堆栈名叫 prod (完全隔离)
+parameter_overrides = "StageName=\"prod\" NodeServiceUrl=\"https://api.internal.echo.com\""
