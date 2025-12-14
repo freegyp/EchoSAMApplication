@@ -1,3 +1,4 @@
+python-jose[cryptography]
 requests
 openai
 # boto3 不需要写 (AWS Lambda 环境自带)

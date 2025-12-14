@@ -69,3 +69,22 @@ Resources:
       # 限制只有这个 API Gateway 可以调用
       # 最后的 /* 表示允许该 API 下的所有路由调用
       SourceArn: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${HttpApiId}/*"
+
+  PreSignUpLambda:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../src/triggers
+      Handler: pre_sign_up.lambda_handler
+      Runtime: python3.11
+      Architectures:
+        - x86_64
+      MemorySize: 128
+      Timeout: 100
+      Policies:
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: 
+                - cognito-idp:ListUsers
+                - cognito-idp:AdminLinkProviderForUser
+              Resource: arn:aws:cognito-idp:eu-west-2:911843201306:userpool/eu-west-2_XmPniUbMT

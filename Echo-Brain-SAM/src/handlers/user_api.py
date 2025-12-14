@@ -9,7 +9,8 @@ def handle_request(event, context):
     method = event['requestContext']['http']['method']
     
     # 假设 User ID 已经由 Cognito Authorizer 解析并放在这里
-    user_id = event['requestContext']['authorizer']['jwt']['claims']['sub']
+    # user_id = event['requestContext']['authorizer']['jwt']['claims']['sub']
+    user_id = event['requestContext']['authorizer']['iam']['cognitoIdentity']['identityId']
 
     # 1. 获取个人资料 (GET /user/profile)
     if path == '/user/profile' and method == 'GET':

@@ -21,6 +21,14 @@ Parameters:
     Type: String
     Description: "OpenAI API Key"
     Default: "sk-proj-ndRsj6EWLGnp"
+  CognitoAppClientId:
+    Type: String
+    Description: "Cognito App Client ID"
+    Default: "9qsvev5eeuinusq68l1qn1ef"
+  CognitoUserPoolId:
+    Type: String
+    Description: "Cognito User Pool ID"
+    Default: "us-east-1_aBxFKE40N"
 
 # More info about Globals: https://github.com/awslabs/serverless-application-model/blob/master/docs/globals.rst
 Globals:
@@ -29,100 +37,27 @@ Globals:
 
 Resources:
 
-  EchoUserPool:
-    Type: AWS::Cognito::UserPool
-    Properties:
-      UserPoolName: !Sub "EchoUsers-${StageName}" # 自动区分 Dev/Prod
-      UsernameAttributes: [email] # 用邮箱登录
-      AutoVerifiedAttributes: [email] # 自动发验证码验证邮箱
-      Policies:
-        PasswordPolicy:
-          MinimumLength: 8
-          RequireLowercase: true
-          RequireNumbers: true
-          RequireSymbols: false
-          RequireUppercase: true
-
-  EchoUserPoolClient:
-    Type: AWS::Cognito::UserPoolClient
-    Properties:
-      ClientName: EchoMobileApp
-      UserPoolId: !Ref EchoUserPool
-      GenerateSecret: false # 移动端通常不需要 Secret
-      ExplicitAuthFlows:
-        - ALLOW_USER_SRP_AUTH
-        - ALLOW_REFRESH_TOKEN_AUTH
-
-  # ==========================================
-  # 3. Identity Pool (身份池)
-  # ==========================================
-  EchoIdentityPool:
-    Type: AWS::Cognito::IdentityPool
-    Properties:
-      IdentityPoolName: !Sub "EchoIdentity-${StageName}"
-      AllowUnauthenticatedIdentities: false # 是否允许游客模式
-      # 🔥 关键：连接 User Pool
-      CognitoIdentityProviders:
-        - ClientId: !Ref EchoUserPoolClient
-          ProviderName: !GetAtt EchoUserPool.ProviderName
-
-  # ==========================================
-  # 4. IAM Roles (Identity Pool 必须配角色)
-  # ==========================================
-  # 登录用户的权限 (比如允许上传 S3)
-  AuthenticatedRole:
-    Type: AWS::IAM::Role
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              Federated: cognito-identity.amazonaws.com
-            Action: sts:AssumeRoleWithWebIdentity
-            Condition:
-              StringEquals:
-                "cognito-identity.amazonaws.com:aud": !Ref EchoIdentityPool
-              "ForAnyValue:StringLike":
-                "cognito-identity.amazonaws.com:amr": authenticated
-      Policies:
-        - PolicyName: EchoAppUserPolicy
-          PolicyDocument:
-            Version: '2012-10-17'
-            Statement:
-              # 举例：允许调用 API Gateway
-              - Effect: Allow
-                Action: execute-api:Invoke
-                Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${EchoHttpApi}/*"
-
-  # 把角色绑给 Identity Pool
-  IdentityPoolRoleAttachment:
-    Type: AWS::Cognito::IdentityPoolRoleAttachment
-    Properties:
-      IdentityPoolId: !Ref EchoIdentityPool
-      Roles:
-        authenticated: !GetAtt AuthenticatedRole.Arn
-
-
   EchoHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref StageName
       CorsConfiguration:
-        AllowMethods: ["GET", "POST"]
+        AllowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
         AllowOrigins: ["*"]
-        AllowHeaders: ["authorization", "content-type"] # 允许传 Token
+        AllowHeaders: ["authorization", "content-type", "x-amz-date"]
       # 🔥 关键：定义鉴权机制
       Auth:
-        DefaultAuthorizer: CognitoAuthorizer
+        DefaultAuthorizer: GlobalCognitoAuthorizer # 设置默认鉴权器
         Authorizers:
-          CognitoAuthorizer:
-            JwtConfiguration:
-              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${EchoUserPool}"
-              audience:
-                - !Ref EchoUserPoolClient
+          GlobalCognitoAuthorizer:
+            # 告诉 API Gateway 去哪里找 Token (Header: Authorization)
             IdentitySource: "$request.header.Authorization"
-
+            JwtConfiguration:
+              # 允许访问的 Client ID (您的 App)
+              audience: 
+                - !Ref CognitoAppClientId 
+              # 签发者地址 (必须严格匹配)
+              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPoolId}"
 
   EchoWsApi:
     Type: AWS::ApiGatewayV2::Api
@@ -131,9 +66,105 @@ Resources:
       ProtocolType: WEBSOCKET
       RouteSelectionExpression: "$request.body.action"
 
+  EchoWsStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref EchoWsApi
+      StageName: !Ref StageName  # 或者直接写 '$default'
+      Description: "Auto-deployed stage"
+      AutoDeploy: true  # 👈 核心魔法：以后每次改 Routes，它会自动部署，不用手动点了！
 
   ConnectionsTable:
-    Type: AWS::Serverless::SimpleTable
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "EchoConnections-${StageName}"
+      AttributeDefinitions:
+        - AttributeName: connectionId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: connectionId
+          KeyType: HASH
+      BillingMode: PAY_PER_REQUEST
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+
+  EchoConnectFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/  # 指向您的代码目录
+      Handler: handlers.websocket_api.connect_handler
+      Runtime: python3.11
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ConnectionsTable # 注入表名
+          REGION: !Ref AWS::Region
+          USER_POOL_ID: !Ref CognitoUserPoolId
+          APP_CLIENT_ID: !Ref CognitoAppClientId
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConnectionsTable
+
+  EchoConnectIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref EchoWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${EchoConnectFunction.Arn}/invocations
+
+
+  EchoConnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref EchoWsApi
+      RouteKey: $connect
+      AuthorizationType: NONE
+      Target: !Join [ "/", [ "integrations", !Ref EchoConnectIntegration ] ]
+
+  EchoConnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref EchoConnectFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${EchoWsApi}/*/$connect
+
+  EchoDisconnectFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      # 对应 Python 文件里的函数名
+      Handler: handlers.websocket_api.disconnect_handler 
+      Runtime: python3.11
+      Environment:
+        Variables:
+          TABLE_NAME: !Ref ConnectionsTable
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConnectionsTable
+
+  EchoDisconnectIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref EchoWsApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Sub arn:aws:apigateway:${AWS::Region}:lambda:path/2015-03-31/functions/${EchoDisconnectFunction.Arn}/invocations
+
+  EchoDisconnectRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref EchoWsApi
+      RouteKey: $disconnect
+      AuthorizationType: NONE # 断开连接不需要鉴权，这是系统事件
+      Target: !Join [ "/", [ "integrations", !Ref EchoDisconnectIntegration ] ]
+
+  EchoDisconnectPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref EchoDisconnectFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${EchoWsApi}/*/$disconnect
 
 
   ChatModule:
@@ -147,6 +178,7 @@ Resources:
         # ChatQueueArn: !GetAtt ChatQueue.Arn
         NodeServiceUrl: !Ref NodeServiceUrl
         OpenAiKey: !Ref OpenAiKey
+        ConnectionsTableName: !Ref ConnectionsTable
 
   ContactsModule:
     Type: AWS::Serverless::Application
@@ -156,6 +188,7 @@ Resources:
         HttpApiId: !Ref EchoHttpApi
         WsApiId: !Ref EchoWsApi
         NodeServiceUrl: !Ref NodeServiceUrl
+        ConnectionsTableName: !Ref ConnectionsTable
 
   UserModule:
     Type: AWS::Serverless::Application
@@ -180,14 +213,3 @@ Outputs:
     Description: "API Gateway endpoint URL for Prod stage for WebSocket API"
     Value: !Sub "wss://${EchoWsApi}.execute-api.${AWS::Region}.amazonaws.com/${StageName}"
 
-  CognitoUserPoolId:
-    Description: "User Pool ID"
-    Value: !Ref EchoUserPool
-  
-  CognitoClientId:
-    Description: "App Client ID"
-    Value: !Ref EchoUserPoolClient
-
-  CognitoIdentityPoolId:
-    Description: "Identity Pool ID"
-    Value: !Ref EchoIdentityPool

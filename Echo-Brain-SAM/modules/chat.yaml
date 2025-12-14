@@ -16,6 +16,8 @@ Parameters:
     Type: String
   OpenAiKey:
     Type: String
+  ConnectionsTableName:
+    Type: String
 
 Resources:
 
@@ -44,6 +46,8 @@ Resources:
             Effect: Allow
             Action: execute-api:ManageConnections
             Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApiId}/*"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConnectionsTableName
       # 🔥 注意：这里删除了 Events 部分，因为我们下面手动写
 
   # =========================================================
@@ -131,6 +135,8 @@ Resources:
             Effect: Allow
             Action: execute-api:ManageConnections
             Resource: !Sub "arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:${WsApiId}/*"
+        - DynamoDBCrudPolicy:
+            TableName: !Ref ConnectionsTableName
       Events:
         # 绑定 SQS 触发器
         SqsTrigger:

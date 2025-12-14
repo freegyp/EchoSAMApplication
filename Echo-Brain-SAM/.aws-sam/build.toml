@@ -5,8 +5,19 @@ codeuri = "/Users/freegyp/pythontest/EchoSAMApplication/EchoSAMApplication/Echo-
 runtime = "python3.11"
 architecture = "x86_64"
 handler = "handlers.chat_api.handle_request"
-manifest_hash = "9f2ce6bcdb0e5ad8a5cd641e795246ce"
+source_hash = "b6ee8cde3cfa02c64b20ff10bd40a4d68fd7ef7c0378375748e1b92293ec650e"
+manifest_hash = "066ca3cb75afe654d0a308791c98c25e"
 packagetype = "Zip"
-functions = ["ChatModule/SendMessageFunction", "ChatModule/ForecastWorker", "ContactsModule/ContactHandler", "UserModule/UserHandler"]
+functions = ["EchoConnectFunction", "EchoDisconnectFunction", "ChatModule/SendMessageFunction", "ChatModule/ForecastWorker", "ContactsModule/ContactHandler", "UserModule/UserHandler"]
+
+[function_build_definitions.1c98f0da-8d18-4a38-8ec5-983eaafbb864]
+codeuri = "/Users/freegyp/pythontest/EchoSAMApplication/EchoSAMApplication/Echo-Brain-SAM/src/triggers"
+runtime = "python3.11"
+architecture = "x86_64"
+handler = "pre_sign_up.lambda_handler"
+source_hash = "1852fdacc0373d16977fa3f3bea6addaeca6d100f650575a03a125f838ec1ee2"
+manifest_hash = ""
+packagetype = "Zip"
+functions = ["UserModule/PreSignUpLambda"]
 
 [layer_build_definitions]
