@@ -2,7 +2,7 @@ import os
 import json
 import time
 import requests
-from colorama import Fore, Style
+# from colorama import Fore, Style
 
 NODE_API_URL = os.environ.get('NODE_SERVICE_URL')
 IS_MOCK_MODE = not NODE_API_URL
@@ -21,13 +21,42 @@ class NodeClient:
 
     @staticmethod
     def _log_mock(action, payload):
-        print(f"{Fore.YELLOW}⚠️ [Mock Mode] {action} (Not sent to Node.js){Style.RESET_ALL}")
+        print(f"⚠️ [Mock Mode] {action} (Not sent to Node.js)")
         print(f"   Payload: {json.dumps(payload, indent=2, ensure_ascii=False)}")
 
 
     @staticmethod
     def register_user(user_id, email, initial_profile):
         """基础业务：注册/创建用户"""
+        if IS_MOCK_MODE:
+            return MockResponse({
+                "_id": user_id,
+                "profile": {
+                    "basic_info": {
+                        "name": "Yupeng",
+                        "gender": "Male",
+                        "preference": "Female",
+                        "birthday": "1991-08-18",
+                        "bio": "Founder of Echo."
+                    },
+                    "derived_info": {
+                        "zodiac": "Leo",
+                        "age": 34, # 假设是未来
+                        "location_label": "Williamsburg, VA"
+                    },
+                    "ai_model": {
+                        "vibe_tags": ["Contrarian", "Founder", "High-Agency"],
+                        "visual_tags": ["Stocky", "Broad Shoulders", "Glasses"],
+                        "skills": ["Python", "Architecture", "Drinking Vodka"]
+                    }
+                },
+                "attributes": {
+                    "status": "active",
+                    "is_founder": True, # 开启上帝模式
+                    "custom_title": "Boss"
+                }
+            })
+        
         payload = {
             "userId": user_id,
             "email": email,
@@ -73,6 +102,35 @@ class NodeClient:
     @staticmethod
     def update_user_profile(user_id, updates):
         """基础业务：修改信息"""
+        if IS_MOCK_MODE:
+            return MockResponse({
+                "_id": user_id,
+                "profile": {
+                    "basic_info": {
+                        "name": "Yupeng",
+                        "gender": "Male",
+                        "preference": "Female",
+                        "birthday": "1991-08-18",
+                        "bio": "Founder of Echo."
+                    },
+                    "derived_info": {
+                        "zodiac": "Leo",
+                        "age": 34, # 假设是未来
+                        "location_label": "Williamsburg, VA"
+                    },
+                    "ai_model": {
+                        "vibe_tags": ["Contrarian", "Founder", "High-Agency"],
+                        "visual_tags": ["Stocky", "Broad Shoulders", "Glasses"],
+                        "skills": ["Python", "Architecture", "Drinking Vodka"]
+                    }
+                },
+                "attributes": {
+                    "status": "active",
+                    "is_founder": True, # 开启上帝模式
+                    "custom_title": "Boss"
+                }
+            })
+
         return requests.patch(f"{NODE_API_URL}/internal/users/{user_id}", json=updates)
 
     @staticmethod
@@ -91,7 +149,7 @@ class NodeClient:
         Broker 搜索接口 (核心中的核心)
         """
         if IS_MOCK_MODE:
-            print(f"{Fore.BLUE}🔍 [Mock Search] Query: {query} | Type: {search_type}{Style.RESET_ALL}")
+            print(f"🔍 [Mock Search] Query: {query} | Type: {search_type}")
             
             # --- 场景 A: 查时空记忆 (Chronos Match) ---
             # 模拟搜到了 Elizabeth 的日记

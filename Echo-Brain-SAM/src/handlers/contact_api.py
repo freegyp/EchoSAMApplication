@@ -7,15 +7,17 @@ NODE_API = os.environ['NODE_SERVICE_URL']
 
 def handle_request(event, context):
     """路由分发：只处理联系人相关"""
-    path = event['rawPath']
+    route_key = event.get('routeKey')
     method = event['requestContext']['http']['method']
-    user_id = event['requestContext']['authorizer']['jwt']['claims']['sub'] # 假设用 JWT 鉴权
 
-    if path == '/contacts/propose' and method == 'POST':
+    claims = event['requestContext']['authorizer']['jwt']['claims']
+    user_id = claims['sub']
+
+    if route_key == 'POST /contacts/propose':#path == '/contacts/propose' and method == 'POST':
         return propose_connection(user_id, json.loads(event['body']))
-    elif path == '/contacts/accept' and method == 'POST':
+    elif route_key == 'POST /contacts/accept':#path == '/contacts/accept' and method == 'POST':
         return accept_connection(user_id, json.loads(event['body']))
-    elif path == '/contacts' and method == 'GET':
+    elif route_key == 'GET /contacts':#path == '/contacts' and method == 'GET':
         return list_contacts(user_id)
         
     return {"statusCode": 404, "body": "Contact route not found"}
@@ -23,6 +25,9 @@ def handle_request(event, context):
 def propose_connection(user_id, body):
     # 1. 调 Node 接口存 pending 状态
     # 2. 发 WS 信号给对方
+    pass
+
+def accept_connection(user_id, body):
     pass
 
 def list_contacts(user_id):

@@ -37,27 +37,39 @@ Globals:
 
 Resources:
 
+  HttpApiAccessLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/http-api/echo-debug-${StageName}"
+      RetentionInDays: 7 # 只保留7天，省钱
+
   EchoHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       StageName: !Ref StageName
+      Description: "Echo HTTP API - Force Update V2"
       CorsConfiguration:
         AllowMethods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
         AllowOrigins: ["*"]
         AllowHeaders: ["authorization", "content-type", "x-amz-date"]
-      # 🔥 关键：定义鉴权机制
-      Auth:
-        DefaultAuthorizer: GlobalCognitoAuthorizer # 设置默认鉴权器
-        Authorizers:
-          GlobalCognitoAuthorizer:
-            # 告诉 API Gateway 去哪里找 Token (Header: Authorization)
-            IdentitySource: "$request.header.Authorization"
-            JwtConfiguration:
-              # 允许访问的 Client ID (您的 App)
-              audience: 
-                - !Ref CognitoAppClientId 
-              # 签发者地址 (必须严格匹配)
-              issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPoolId}"
+      AccessLogSettings:
+        DestinationArn: !GetAtt HttpApiAccessLogGroup.Arn
+        # 下面这个格式是 JSON 化的，方便在 CloudWatch 里搜索
+        Format: '{ "requestId": "$context.requestId", "ip": "$context.identity.sourceIp", "routeKey": "$context.routeKey", "status": "$context.status", "authStatus": "$context.authorizer.status", "authError": "$context.authorizer.error", "integrationStatus": "$context.integrationStatus", "integrationError": "$context.integrationErrorMessage", "errorMessage": "$context.error.message" }'
+      
+
+  GlobalCognitoAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      Name: GlobalCognitoAuthorizer
+      ApiId: !Ref EchoHttpApi
+      AuthorizerType: JWT
+      IdentitySource: 
+        - "$request.header.Authorization"
+      JwtConfiguration:
+        Audience:
+          - !Ref CognitoAppClientId
+        Issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPoolId}"
 
   EchoWsApi:
     Type: AWS::ApiGatewayV2::Api
@@ -179,7 +191,8 @@ Resources:
         NodeServiceUrl: !Ref NodeServiceUrl
         OpenAiKey: !Ref OpenAiKey
         ConnectionsTableName: !Ref ConnectionsTable
-
+        AuthorizerId: !Ref GlobalCognitoAuthorizer
+        
   ContactsModule:
     Type: AWS::Serverless::Application
     Properties:
@@ -189,6 +202,7 @@ Resources:
         WsApiId: !Ref EchoWsApi
         NodeServiceUrl: !Ref NodeServiceUrl
         ConnectionsTableName: !Ref ConnectionsTable
+        AuthorizerId: !Ref GlobalCognitoAuthorizer
 
   UserModule:
     Type: AWS::Serverless::Application
@@ -197,6 +211,7 @@ Resources:
       Parameters:
         HttpApiId: !Ref EchoHttpApi
         NodeServiceUrl: !Ref NodeServiceUrl
+        AuthorizerId: !Ref GlobalCognitoAuthorizer
         # 不需要传 WsApiId
 
   

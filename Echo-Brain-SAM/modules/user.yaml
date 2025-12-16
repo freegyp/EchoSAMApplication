@@ -9,6 +9,9 @@ Parameters:
   NodeServiceUrl:
     Type: String
     Description: The internal Node.js service URL for data access
+  AuthorizerId:
+    Type: String
+    Description: The ID of the Cognito Authorizer
 
 Resources:
   UserHandler:
@@ -35,6 +38,8 @@ Resources:
     Properties:
       ApiId: !Ref HttpApiId
       RouteKey: "POST /user/init"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AuthorizerId
       Target: !Join
         - /
         - - integrations
@@ -45,6 +50,8 @@ Resources:
     Properties:
       ApiId: !Ref HttpApiId
       RouteKey: "GET /user/profile"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AuthorizerId
       Target: !Join
         - /
         - - integrations
@@ -55,6 +62,8 @@ Resources:
     Properties:
       ApiId: !Ref HttpApiId
       RouteKey: "POST /user/profile"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref AuthorizerId
       Target: !Join
         - /
         - - integrations

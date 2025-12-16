@@ -8,12 +8,15 @@ NODE_API = os.environ['NODE_SERVICE_URL']
 
 def handle_request(event, context):
     """路由分发：只处理聊天相关"""
-    path = event['rawPath'] # HttpApi 使用 rawPath
+    route_key = event.get('routeKey')
     method = event['requestContext']['http']['method']
+
+    claims = event['requestContext']['authorizer']['jwt']['claims']
+    user_id = claims['sub']
     
-    if path == '/chat/send' and method == 'POST':
+    if route_key == 'POST /chat/send':#path == '/chat/send' and method == 'POST':
         return send_message(event)
-    elif path == '/chat/history' and method == 'GET':
+    elif route_key == 'GET /chat/history':#path == '/chat/history' and method == 'GET':
         return get_history(event)
     # ... 其他路由
     
